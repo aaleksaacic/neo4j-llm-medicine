@@ -1,0 +1,57 @@
+<component name="InspectionProjectProfileManager">
+  <profile version="1.0">
+    <option name="myName" value="Project Default" />
+    <inspection_tool class="PyPackageRequirementsInspection" enabled="true" level="WARNING" enabled_by_default="true">
+      <option name="ignoredPackages">
+        <list>
+          <option value="annotated-doc" />
+          <option value="asttokens" />
+          <option value="async-timeout" />
+          <option value="comm" />
+          <option value="contourpy" />
+          <option value="debugpy" />
+          <option value="decorator" />
+          <option value="exceptiongroup" />
+          <option value="executing" />
+          <option value="filelock" />
+          <option value="fonttools" />
+          <option value="hf-xet" />
+          <option value="httpcore2" />
+          <option value="httpx2" />
+          <option value="huggingface_hub" />
+          <option value="idna" />
+          <option value="ipykernel" />
+          <option value="ipython" />
+          <option value="jedi" />
+          <option value="jupyter_client" />
+          <option value="jupyter_core" />
+          <option value="lxml" />
+          <option value="matplotlib" />
+          <option value="matplotlib-inline" />
+          <option value="more-itertools" />
+          <option value="multidict" />
+          <option value="nest-asyncio2" />
+          <option value="numpy" />
+          <option value="pandas" />
+          <option value="parso" />
+          <option value="pillow" />
+          <option value="platformdirs" />
+          <option value="psutil" />
+          <option value="pure_eval" />
+          <option value="pyarrow" />
+          <option value="pyzmq" />
+          <option value="regex" />
+          <option value="scikit-learn" />
+          <option value="scipy" />
+          <option value="stack-data" />
+          <option value="tomli" />
+          <option value="tornado" />
+          <option value="traitlets" />
+          <option value="transformers" />
+          <option value="typer" />
+          <option value="wcwidth" />
+        </list>
+      </option>
+    </inspection_tool>
+  </profile>
+</component>
