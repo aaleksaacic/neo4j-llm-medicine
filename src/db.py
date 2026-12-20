@@ -43,7 +43,7 @@ class Neo4jDatabase:
                 **(params or {}),
             )
 
-            return records
+            return [r.data() for r in records]
         except Exception as e:
             LOGGER.exception(f"Failed to execute Neo4j query: {e}")
             raise e
