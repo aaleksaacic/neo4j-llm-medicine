@@ -6,12 +6,11 @@ from html import escape
 from itertools import combinations
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import quote
 
 import streamlit as st
 
-# "streamlit run src/app.py" puts only src/ on sys.path, so the "src" package is not importable.
-ROOT = str(Path(__file__).resolve().parents[1])
+# "streamlit run src/app/app.py" puts only src/app/ on sys.path, so the "src" package is not importable.
+ROOT = str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
@@ -19,6 +18,7 @@ from src.assistant import RANK, analyze
 from src.db import Neo4jDatabase
 
 LOGGER = logging.getLogger("APP")
+STYLE = Path(__file__).with_name("style.css")
 
 # severity -> (CSS class, badge, short badge for the matrix, title)
 LEVELS = {
@@ -36,125 +36,6 @@ SUMMARY = {
 FILTERS = {"all": "Sve", "interaction": "Interakcije", "shared": "Isti sastojak", "chain": "Lanci"}
 
 DOSE = re.compile(r"[\s\d.,/x]*(mg|g|mcg|µg|ml|mg/ml|%)?", re.IGNORECASE)
-
-# st.html strips inline <svg>, so the icons are CSS masks
-ICONS = {
-    "graph": '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/>'
-             '<path d="M7.5 6h9M6.3 8.2l4.4 7.6M17.7 8.2l-4.4 7.6"/>',
-    "warning": '<path d="M12 4 2.8 20h18.4z"/><path d="M12 10v4M12 16.6v.6"/>',
-    "spark": '<path d="M12 4l2.2 5.8L20 12l-5.8 2.2L12 20l-2.2-5.8L4 12l5.8-2.2z"/>',
-}
-
-CSS = """
-<style>
-[data-testid="stHeader"] { display: none; }
-[data-testid="stMainBlockContainer"] { padding: 0 0 3rem; max-width: 100%; }
-.st-key-hero, .st-key-page { padding-inline: max(24px, calc((100% - 1200px) / 2)); }
-
-/* header */
-.st-key-hero { background: #14432a; padding-block: 18px 26px; gap: .6rem; }
-.top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
-       color: #fff; }
-.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 16px; }
-.icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 9px;
-        background: #2f8f57; color: #fff; }
-.icon::before { content: ""; width: 20px; height: 20px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
-.pill { border: 1px solid #47735a; border-radius: 99px; padding: 5px 12px; font-size: 13px; color: #dcebe1; }
-.eyebrow { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; color: #55645b; }
-.st-key-hero .eyebrow { color: #bfd9c8; margin-top: 18px; }
-.hint { font-size: 13px; color: #a9c9b5; }
-.st-key-search { background: #fff; border-radius: 12px; padding: 8px; }
-.st-key-search [data-testid="stMultiSelect"] [role="group"] { background: #fff; border-color: transparent; }
-.st-key-search [data-testid="stMultiSelect"] [data-tag] { background: #e3f1e7; border: 1px solid #a5cfb4;
-                                      border-radius: 99px; color: #14432a; font-weight: 600; }
-.st-key-search [data-testid="stMultiSelect"] [data-tag] * { color: #14432a; }
-.st-key-search button[kind="primary"] { min-height: 44px; border-radius: 9px; }
-
-/* shared pieces */
-.st-key-page { padding-top: 20px; }
-.card, .st-key-path { background: #fff; border: 1px solid #dfe6e0; border-radius: 14px; padding: 20px; }
-.card { height: 100%; box-sizing: border-box; }
-.badge { display: inline-block; border-radius: 5px; padding: 3px 8px; font-size: 11.5px; font-weight: 700;
-         letter-spacing: .03em; white-space: nowrap; }
-.contra { background: #fce1df; color: #8f1d14; }
-.serious { background: #fde8d3; color: #8a4208; }
-.caution { background: #f6eec6; color: #5f5000; }
-.possible { background: #e2e9f3; color: #2f4a73; }
-.none { background: #edf0ed; color: #55645b; }
-.muted { color: #66756c; font-size: 13px; }
-
-/* summary + matrix */
-.overview { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; }
-.risk { display: flex; gap: 14px; align-items: center; margin: 14px 0 18px; padding-bottom: 18px;
-        border-bottom: 1px solid #edf0ed; }
-.risk .icon { width: 50px; height: 50px; border-radius: 12px; }
-.risk .icon::before { width: 24px; height: 24px; }
-.risk b { display: block; font-size: 24px; line-height: 1.2; }
-.icon.contra, .risk b.contra { color: #8f1d14; } .icon.serious, .risk b.serious { color: #8a4208; }
-.icon.caution, .risk b.caution { color: #5f5000; } .icon.possible, .risk b.possible { color: #2f4a73; }
-.icon.none, .risk b.none { color: #3c4a41; }
-.risk b { background: none !important; }
-.count { display: grid; grid-template-columns: 150px 1fr 20px; gap: 10px; align-items: center; margin-top: 7px; }
-.count .badge { text-align: left; }
-.count strong { text-align: right; }
-.bar { height: 7px; border-radius: 9px; background: #eff1ef; overflow: hidden; }
-.bar i { display: block; height: 100%; border-radius: 9px; }
-.bar .contra { background: #c5352a; } .bar .serious { background: #d9771f; }
-.bar .caution { background: #c9a400; } .bar .possible { background: #5f82b8; }
-.between { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.scroll { overflow-x: auto; }
-.matrix { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
-.matrix th, .matrix td { border: 0; border-bottom: 1px solid #edf0ed; padding: 8px; text-align: left; }
-.matrix thead th, .matrix tr:last-child > * { border-bottom: 0; }
-.matrix th { font-weight: 600; }
-
-/* findings */
-.st-key-page h2.title { font-size: 21px; font-weight: 700; margin: 0; padding: 0; }
-[class*="st-key-finding_"] { position: relative; background: #fff; border: 1px solid #dfe6e0;
-                             border-radius: 12px; padding: 14px 18px; }
-[class*="st-key-finding_"]:hover { border-color: #8dbb9d; }
-[class*="st-key-finding_"]:focus-within { outline: 2px solid #2f8f57; outline-offset: 2px; }
-[class*="_selected"][class*="st-key-finding_"] { background: #eff6f1; border-color: #2f8f57;
-                                                  box-shadow: 0 0 0 2px #cfe6d7; }
-/* the real button is stretched, invisible, over the whole card */
-[class*="st-key-open_"] { position: absolute !important; inset: 0; width: 100% !important; z-index: 1; }
-[class*="st-key-open_"] * { height: 100%; width: 100%; }
-[class*="st-key-open_"] button { opacity: 0; cursor: pointer; }
-.finding p { margin: 7px 0 0; font-size: 14.5px; }
-.finding .name { font-weight: 600; margin-left: 6px; }
-
-/* path */
-.st-key-path .path { list-style: none; margin: 14px 0 0; padding: 0; }
-.st-key-path .path li { position: relative; margin: 0; padding: 0 0 6px 28px; }
-.path li::before { content: ""; position: absolute; left: 0; top: 9px; width: 11px; height: 11px;
-                   border-radius: 50%; background: var(--dot); }
-.path li:not(:last-child)::after { content: ""; position: absolute; left: 5px; top: 26px; bottom: -4px;
-                                   width: 1.5px; background: #ccd5ce; }
-.path li.danger:not(:last-child)::after { background: #cf6a60; }
-.node { display: inline-block; border: 1px solid #ccd5ce; border-radius: 99px; padding: 3px 12px;
-        font-size: 14px; font-weight: 600; margin-right: 8px; }
-.rel { display: block; font: 11.5px ui-monospace, Consolas, monospace; color: #66756c; padding: 6px 0 2px; }
-.danger > .rel { color: #a3271c; font-weight: 700; }
-.lijek { --dot: #2f8f57; } .lijek .node { background: #e3f1e7; border-color: #a5cfb4; }
-.supstanca { --dot: #7d9186; }
-.grupa { --dot: #8c9a4c; } .grupa .node { background: #eef0dc; border-color: #ccd2a2; }
-.stanje { --dot: #c9574b; } .stanje .node { background: #fdeae8; border-color: #ecb9b4; color: #8f1d14; }
-.detail { border-top: 1px solid #edf0ed; margin-top: 14px; padding-top: 14px; font-size: 14.5px; }
-.detail p { margin: 8px 0 0; }
-.detail a { color: #1f6e41; }
-
-/* explanation + contraindications */
-.explain { display: flex; gap: 16px; background: #14432a; color: #fff; border-radius: 14px; padding: 20px; }
-.explain .eyebrow { color: #a9d3b9; }
-.explain p { margin: 4px 0 6px; line-height: 1.6; }
-.explain .muted { color: #a9c9b5; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
-.grid ul { list-style: none; margin: 8px 0 10px; padding: 0; font-size: 14.5px; }
-.grid li { margin: 0; padding: 2px 0; }
-
-@media (max-width: 800px) { .overview { grid-template-columns: minmax(0, 1fr); } }
-</style>
-"""
 
 
 # ---------------------------------------------------------------- data
@@ -258,17 +139,6 @@ def _collect_findings(result: dict[str, Any], catalog: dict) -> list[dict[str, A
 
 
 # ---------------------------------------------------------------- rendering
-
-def _icons_css() -> str:
-    rules = []
-    for name, shapes in ICONS.items():
-        svg = (
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" '
-            f'stroke-width="2" stroke-linejoin="round" stroke-linecap="round">{shapes}</svg>'
-        )
-        rules.append(f'.icon.{name} {{ --icon: url("data:image/svg+xml,{quote(svg)}"); }}')
-    return f"<style>{' '.join(rules)}</style>"
-
 
 def _badge(severity: str, short: bool = False) -> str:
     css, label, short_label, _ = LEVELS[severity]
@@ -460,7 +330,7 @@ def _render_header(catalog: dict) -> tuple[list[str], bool]:
 
 def main() -> None:
     st.set_page_config(page_title="Provjera interakcija lijekova", page_icon="💊", layout="wide")
-    st.html(CSS + _icons_css())
+    st.html(STYLE)
 
     try:
         catalog = _load_catalog()
