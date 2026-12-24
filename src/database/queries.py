@@ -1,4 +1,4 @@
-from src.db import Neo4jDatabase
+from src.database.db import Neo4jDatabase
 from typing import Any
 
 

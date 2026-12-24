@@ -6,8 +6,8 @@ from typing import Any, Optional
 
 import streamlit as st
 
-from src.assistant import RANK, analyze
-from src.db import Neo4jDatabase
+from src.assistant.assistant import RANK, analyze
+from src.database.db import Neo4jDatabase
 
 
 LOGGER = logging.getLogger("APP")
