@@ -8,8 +8,8 @@ from google import genai
 from pydantic import BaseModel
 from dataclasses import dataclass
 
-from src.db import Neo4jDatabase
-from src.queries import *
+from src.database.db import Neo4jDatabase
+from src.database.queries import *
 
 load_dotenv()
 

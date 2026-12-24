@@ -6,7 +6,7 @@ import pandas as pd
 
 from typing import Any, Iterator
 from pathlib import Path
-from src.db import Neo4jDatabase
+from src.database.db import Neo4jDatabase
 
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
