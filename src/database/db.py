@@ -20,7 +20,13 @@ class Neo4jDatabase:
     ):
         self.database = database
         self.driver = GraphDatabase.driver(uri, auth=(username, password))
-        self.driver.verify_connectivity()
+
+        try:
+            self.driver.verify_connectivity()
+        except Exception:
+            self.driver.close()
+            raise
+
         LOGGER.info(f"Connected to Neo4j database: {uri}")
 
     @classmethod
@@ -37,10 +43,10 @@ class Neo4jDatabase:
 
     def query(self, query: str, params: Optional[dict[str, Any]]=None) -> list[dict[str, Any]]:
         try:
-            records, summary, keys = self.driver.execute_query(
+            records, _, _ = self.driver.execute_query(
                 query_=Query(query),
                 database_=self.database,
-                **(params or {}),
+                parameters_=params or {},
             )
 
             return [r.data() for r in records]
