@@ -4,7 +4,7 @@ Graf povezuje lijekove sa supstancama koje sadrže, supstance s farmakološkim g
 
 Graf ima **89 čvorova** i **192 veze**.
 
-![Prikaz grafa](images/graf.png)
+![Prikaz grafa](../images/graf.png)
 
 Boje na slici:
 
