@@ -1,4 +1,5 @@
 import logging
+import sys
 from collections import Counter
 from html import escape
 from pathlib import Path
@@ -6,7 +7,11 @@ from typing import Any, Optional
 
 import streamlit as st
 
-from src.assistant.assistant import RANK, analyze
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from src.assistant.assistant import analyze
 from src.database.db import Neo4jDatabase
 
 
@@ -14,10 +19,10 @@ LOGGER = logging.getLogger("APP")
 STYLE = Path(__file__).with_name("style.css")
 
 LEVELS = {
-    "kontraindikovano": ("contra", "KONTRAINDIKOVANO", "KONTRAIND.", "Kontraindikovano"),
-    "ozbiljno": ("serious", "OZBILJAN RIZIK", "OZBILJNO", "Ozbiljan rizik"),
-    "oprez": ("caution", "OPREZ", "OPREZ", "Potreban oprez"),
-    "moguć rizik": ("possible", "MOGUĆ RIZIK", "MOGUĆE", "Moguć rizik"),
+    "kontraindikovano": ("contra", "KONTRAINDIKOVANO"),
+    "ozbiljno": ("serious", "OZBILJAN RIZIK"),
+    "oprez": ("caution", "OPREZ"),
+    "moguć rizik": ("possible", "MOGUĆ RIZIK"),
 }
 
 FILTERS = {
@@ -27,6 +32,10 @@ FILTERS = {
     "chain": "Lanci"
 }
 
+MAX_PATHS = 3
+REL_START = {"SADRŽI_SUPSTANCU": "Lijek", "PRIPADA": "Supstanca"}
+BRANCH_RELS = list(REL_START)
+
 
 @st.cache_resource(show_spinner=False)
 def _get_db() -> Neo4jDatabase:
@@ -35,7 +44,6 @@ def _get_db() -> Neo4jDatabase:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _load_catalog() -> dict[str, list[dict[str, Optional[str]]]]:
-    """Every medicine in the graph with its substances and their groups."""
     rows = _get_db().query("""
         MATCH (l:Lijek)-[:SADRŽI_SUPSTANCU]->(s:Supstanca)
         OPTIONAL MATCH (s)-[:PRIPADA]->(g:Grupa)
@@ -45,246 +53,182 @@ def _load_catalog() -> dict[str, list[dict[str, Optional[str]]]]:
     return {r["lijek"]: r["sastav"] for r in rows}
 
 
-def _path_steps(
-    nodes: list[str],
-    group_of: dict[str, Optional[str]],
-    condition: Optional[str] = None
-) -> list[tuple[str, str, Optional[str]]]:
-    last = len(nodes) - 1
-    kinds = ["Grupa"] * len(nodes)
-    kinds[0] = kinds[last] = "Lijek"
-    kinds[1] = kinds[last - 1] = "Supstanca"
-    rels: list[Optional[str]] = ["PRIPADA"] * last + [None]
-    rels[0] = rels[last - 1] = "SADRŽI_SUPSTANCU"
-
-    if condition:
-        i = nodes.index(condition, 2)
-        kinds[i] = "Stanje"
-        rels[i - 1], rels[i] = "MOŽE_IZAZVATI", "KONTRAINDIKOVANO_SA"
-    elif last > 2:
-        via_group = kinds[2] == "Grupa" and group_of.get(nodes[1]) == nodes[2]
-        rels[2 if via_group else 1] = "KONTRAINDIKOVANO_SA"
-
-    return list(zip(nodes, kinds, rels))
+def _badge(severity: str) -> str:
+    css, label = LEVELS[severity]
+    return f"<span class='badge {css}'>{label}</span>"
 
 
-def _collect_findings(result: dict[str, Any], catalog: dict) -> list[dict[str, Any]]:
-    group_of = {x["supstanca"]: x["grupa"] for parts in catalog.values() for x in parts}
-    findings = []
-
-    for f in result["interactions"]:
-        steps = _path_steps(f["putanja"], group_of)
-        findings.append({
-            "kind": "interaction",
-            "severity": f["ozbiljnost"],
-            "medicines": [f["lijek1"], f["lijek2"]],
-            "text": f["opis"],
-            "source": f["izvor"],
-            "steps": steps,
-            "length": f["koraci"],
-            "tag": "preko grupe" if any(kind == "Grupa" for _, kind, _ in steps) else "direktno",
-        })
-
-    for f in result["shared_substances"]:
-        names = " i ".join(m for m in f["lijekovi"])
-        first, *others = f["lijekovi"]
-        steps = [(first, "Lijek", "SADRŽI_SUPSTANCU"), (f["supstanca"], "Supstanca", "SADRŽI_SUPSTANCU")]
-        steps += [(m, "Lijek", None) for m in others]
-        findings.append({
-            "kind": "shared",
-            "severity": "ozbiljno",
-            "medicines": f["lijekovi"],
-            "text": f"{names} sadrže isti sastojak ({f['supstanca']}), pa zajedno možete unijeti previše.",
-            "source": None, "steps": steps,
-            "length": len(f["lijekovi"]),
-            "tag": "isti sastojak",
-        })
-
-    for f in result["chains"]:
-        cause, affected = f["uzrok"], f["ugrozen"]
-        findings.append({
-            "kind": "chain",
-            "severity": "moguć rizik",
-            "medicines": [cause, affected],
-            "text": f"{cause} može izazvati: {f['stanje']}. "
-                    f"Kod tog stanja {affected} se ne smije uzimati.",
-            "source": f["izvor"],
-            "steps": _path_steps(f["putanja"], group_of, f["stanje"]),
-            "length": f["koraci"],
-            "tag": "skriveni lanac",
-        })
-
-    explanations = {tuple(g["lijekovi"]): g["pojasnjenje"] for g in result["groups"]}
-    for f in findings:
-        f["title"] = (" → " if f["kind"] == "chain" else " + ").join(m for m in f["medicines"])
-        f["explanation"] = explanations.get(tuple(sorted(f["medicines"])))
-        f["text"] = f["text"][:1].upper() + f["text"][1:].rstrip(".") + "."
-
-    return sorted(findings, key=lambda f: (RANK[f["severity"]], f["length"]))
+def _chips(names: list[str]) -> str:
+    return "".join(f"<span class='node'>{escape(name.replace('|', ' / '))}</span>" for name in names)
 
 
-def _badge(severity: str, short: bool = False) -> str:
-    css, label, short_label, _ = LEVELS[severity]
-    return f"<span class='badge {css}'>{short_label if short else label}</span>"
+def _branch_steps(branch: dict[str, Any]) -> list[tuple[list[str], str]]:
+    steps = [(branch["lijekovi"], "Lijek"), (branch["supstance"], "Supstanca")]
+    return steps + [([branch["grupa"]], "Grupa")] if branch["grupa"] else steps
 
 
-def _render_path(finding: dict[str, Any]) -> str:
+def _join(
+    left: list[tuple[list[str], str]],
+    relation: str,
+    right: list[tuple[list[str], str]],
+) -> list[tuple[list[str], str, Optional[str]]]:
+    rels = [*BRANCH_RELS[:len(left) - 1], relation, *reversed(BRANCH_RELS[:len(right) - 1]), None]
+    return [(names, kind, rel) for (names, kind), rel in zip([*left, *reversed(right)], rels)]
+
+
+def _path_steps(finding: dict[str, Any]) -> list[list[tuple[list[str], str, Optional[str]]]]:
+    if finding["kind"] == "shared":
+        [branch] = finding["left"]
+        first, *others = branch["lijekovi"]
+        contains = "SADRŽI_SUPSTANCU"
+        return [[([first], "Lijek", contains), (branch["supstance"], "Supstanca", contains), (others, "Lijek", None)]]
+
+    if not finding["right"]:
+        [branch] = finding["left"]
+        steps = _branch_steps(branch)
+        return [_join(steps, "KONTRAINDIKOVANO_SA", steps[-1:])]
+
+    paths = []
+    for left in finding["left"]:
+        for right in finding["right"]:
+            if len({*left["lijekovi"], *right["lijekovi"]}) < 2:
+                continue
+
+            start, end = _branch_steps(left), _branch_steps(right)
+            if finding["condition"]:
+                path = _join(start, "MOŽE_IZAZVATI", end)
+                path.insert(len(start), ([finding["condition"]], "Stanje", "KONTRAINDIKOVANO_SA"))
+            else:
+                path = _join(start, "KONTRAINDIKOVANO_SA", end)
+            paths.append(path)
+
+    return paths
+
+
+def _render_path(steps: list[tuple[list[str], str, Optional[str]]]) -> str:
     items = []
 
-    for name, kind, rel in finding["steps"]:
+    for names, kind, rel in steps:
         danger = " danger" if rel in ("MOŽE_IZAZVATI", "KONTRAINDIKOVANO_SA") else ""
-        label = name if kind == "Lijek" else name.replace("|", " / ")
-        rel_html = f"<span class='rel'>{rel}</span>" if rel else ""
-
+        backward = kind == "Stanje" or REL_START.get(rel, kind) != kind
+        arrow = f"<span class='arrow{' back' if backward else ''}'></span>"
+        rel_html = f"<span class='rel'>{rel}</span>{arrow}" if rel else ""
         items.append(
             f"""
             <li class='{kind.lower()}{danger}'>
-                <span class='node'>{escape(label)}</span>
+                {_chips(names)}
                 <span class='muted'>{kind}</span>
                 {rel_html}
             </li>
             """
         )
 
-    source = explanation = ""
-    if finding["source"]:
-        source = f"""
-        <p class='muted'>
-            Izvor: <a href='{escape(finding['source'])}' target='_blank'>ALMBiH SmPC (Sažetak karakteristika lijeka)</a>
-        </p>
+    return f"<ol class='path'>{''.join(items)}</ol>"
+
+
+def _render_paths(finding: dict[str, Any]) -> str:
+    paths = [_render_path(steps) for steps in _path_steps(finding)]
+    visible, hidden = paths[:MAX_PATHS], paths[MAX_PATHS:]
+    more = ""
+
+    if hidden:
+        more = f"""
+            <details class='more'>
+                <summary>Prikaži još putanja ({len(hidden)})</summary>
+                <div class='paths'>{''.join(hidden)}</div>
+            </details>
         """
 
-    if finding["explanation"]:
-        explanation = f"""
-        <div class='detail'>
-            <span class='eyebrow'>OBJAŠNJENJE KONFLIKTA  (GEMINI)</span>
-            <p>{escape(finding['explanation'])}</p>
-        </div>
-        """
+    return f"<div><div class='paths'>{''.join(visible)}</div>{more}</div>"
+
+
+def _render_explanation(explanation: Optional[dict[str, Any]]) -> str:
+    if not explanation:
+        return "<p class='muted'>Dodatno objašnjenje trenutno nije dostupno.</p>"
+
+    symptoms = "".join(f"<li>{escape(s)}</li>" for s in explanation["symptoms"])
 
     return f"""
-        <strong>{escape(finding['title'])}</strong>
-        <ol class='path'>{''.join(items)}</ol>
-        <div class='detail'>
-            {_badge(finding['severity'])}
-            <p>{escape(finding['text'])}</p>
-            {source}
+        <p class='lead'>{escape(explanation['summary'])}</p>
+        <div class='columns'>
+            <section><h4>Zašto se to dešava</h4><p>{escape(explanation['mechanism'])}</p></section>
+            <section><h4>Na šta paziti</h4><ul>{symptoms}</ul></section>
+            <section class='advice'><h4>Šta uraditi</h4><p>{escape(explanation['advice'])}</p></section>
         </div>
-        {explanation}
     """
 
 
-def _render_contraindications(medicines: list[str], rows: list[dict], catalog: dict):
-    st.html("<h2 class='title'>Kontraindikacije</h2>")
+def _render_finding(finding: dict[str, Any], is_open: bool) -> str:
+    links = " · ".join(
+        f"<a href='{escape(url)}' target='_blank'>SmPC {i}</a>"
+        for i, url in enumerate(finding["sources"], start=1)
+    )
+    source = f"Izvor nalaza (ALMBiH): {links}. " if links else ""
 
-    cards = []
-    for medicine in medicines:
-        parts = catalog.get(medicine, [])
-        composition = ", ".join(p["supstanca"] for p in parts)
-
-        if len(parts) == 1 and parts[0]["grupa"]:
-            composition += " · " + parts[0]["grupa"].replace("|", " / ")
-
-        conditions = {
-            row["stanje"]: row["opis"] for row in rows
-            if row["lijek"] == medicine
-        }
-
-        if conditions:
-            items = "".join(
-                f"<li title='{escape(description) or ''}'>{escape(condition)}</li>"
-                for condition, description in conditions.items()
-            )
-            content = f"<ul>{items}</ul>"
-        else:
-            content = "<ul><li class='muted'>Nema podataka u bazi.</li></ul>"
-
-        card = f"""
-        <div class='card'>
-            <strong>{escape(medicine)}</strong>
-            <div class='muted'>{escape(composition)}</div>
-            {content}
-         </div>
-        """
-        cards.append(card)
-
-    st.html(f"<div class='grid'>{''.join(cards)}</div")
+    return f"""
+        <details class='finding'{' open' if is_open else ''}>
+            <summary>
+                {_badge(finding['severity'])}
+                <span class='heading'>
+                    <span class='name'>{escape(finding['title'])}</span>
+                    <span class='text'>{escape(finding['text'])}</span>
+                </span>
+            </summary>
+            <div class='body'>
+                {_render_paths(finding)}
+                <div class='explanation'>
+                    {_render_explanation(finding['explanation'])}
+                    <p class='muted'>{source}</p>
+                </div>
+            </div>
+        </details>
+    """
 
 
 def _render_findings(findings: list[dict]) -> None:
-    left, right = st.columns([2, 1], gap="small")
+    counts = Counter(f["kind"] for f in findings)
+    counts["all"] = len(findings)
 
-    with left:
-        counts = Counter(f["kind"] for f in findings)
-        counts["all"] = len(findings)
+    with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+        st.html("<h2 class='title'>Pronađeni konflikti</h2>", width="content")
+        chosen = st.segmented_control(
+            "Vrsta nalaza",
+            list(FILTERS),
+            key="filter",
+            label_visibility="collapsed",
+            format_func=lambda k: f"{FILTERS[k]} {counts[k]}",
+            width="content",
+        ) or "all"
 
-        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
-            st.html("<h2 class='title'>Pronađeni konflikti</h2>", width="content")
-            chosen = st.segmented_control(
-                "Vrsta nalaza",
-                list(FILTERS),
-                default="all",
-                key="filter",
-                label_visibility="collapsed",
-                format_func=lambda k: f"{FILTERS[k]} {counts[k]}",
-                width="content",
-            ) or "all"
+    visible = [f for f in findings if chosen in ("all", f["kind"])]
+    if not visible:
+        st.info("Nema nalaza ove vrste.")
+        return
 
-        visible = [i for i, f in enumerate(findings) if chosen in ("all", f["kind"])]
-        if not visible:
-            st.info("Nema nalaza ove vrste.")
-            return
-
-        selected = st.session_state.get("selected", 0)
-        if selected not in visible:
-            selected = visible[0]
-
-        for i in visible:
-            f = findings[i]
-            state = "_selected" if i == selected else ""
-
-            with st.container(key=f"finding_{i}{state}"):
-                st.html(
-                    f"""
-                    <div class='finding'>
-                        <div class='between'>
-                            <span>{_badge(f['severity'])}<span class='name'>{escape(f['title'])}</span></span>
-                        </div>
-                        <p>{escape(f['text'])}</p>
-                    </div>
-                    """
-                )
-                st.button(
-                    f"Prikaži putanju: {f['title']}, {f['tag']}",
-                    key=f"open_{i}",
-                    on_click=st.session_state.update,
-                    kwargs={"selected": i}
-                )
-
-    with right, st.container(key="path"):
-        st.html(_render_path(findings[selected]))
+    st.html("".join(_render_finding(f, is_open=i == 0) for i, f in enumerate(visible)))
 
 
-def _render_result(medicines: list[str], result: dict[str, Any], catalog: dict):
-    findings = _collect_findings(result, catalog)
-
-    if findings:
-        _render_findings(findings)
-
-    overview = result["overview"] or "GEMINI trenutno nije dostupan. Prikazani su nalazi iz baze."
+def _render_result(result: dict[str, Any]) -> None:
+    findings = result["findings"]
+    overview = result["overview"] or (
+        "Gemini trenutno nije dostupan, pa su prikazani samo nalazi iz baze. "
+        "Za dodatno objašnjenje pokušajte ponovo kasnije."
+    )
     st.html(
         f"""
-        <div class='explain'>
-            <div>
-                <div class='eyebrow'>OBJAŠNJENJE (GEMINI)</div>
-                <p>{escape(overview)}</p>
-                <div class='muted'>Ako nije pronadjen konfilkt, ne znači da je kombinacija sigurna.</div>
-            </div>
+        <div class='overview'>
+            <div class='eyebrow'>UKRATKO</div>
+            <p>{escape(overview)}</p>
         </div>
         """
     )
 
-    _render_contraindications(medicines, result["contraindications"], catalog)
+    if findings:
+        _render_findings(findings)
+    else:
+        st.info("U bazi nije pronađen konflikt za ovu kombinaciju.")
+
+    st.html("<p class='muted'>Ako nije pronađen konflikt, to ne znači da je kombinacija sigurna.</p> ")
 
 
 def _render_header(catalog: dict) -> tuple[list[str], bool]:
@@ -320,7 +264,7 @@ if __name__ == "__main__":
 
     try:
         catalog = _load_catalog()
-    except:
+    except Exception:
         LOGGER.exception("Failed to load medicines")
         st.error("Baza trenutno nije dostupna. Provjerite Neo4j podešavanja u .env fajlu i osvježite stranicu.")
         st.stop()
@@ -332,16 +276,16 @@ if __name__ == "__main__":
             st.warning("Dodajte najmanje dva različita lijeka.")
         elif clicked:
             try:
-                with st.spinner("Provjeram kombinaciju..."):
+                with st.spinner("Provjeravam kombinaciju..."):
                     result = analyze(_get_db(), entered)
-            except Exception as e:
+            except Exception:
                 LOGGER.exception("Analysis failed")
                 st.session_state.pop("analysis", None)
                 st.error("Provjera nije uspjela. Pokušajte ponovo.")
                 st.stop()
 
             st.session_state.analysis = (entered, result)
-            st.session_state.selected = 0
+            st.session_state.filter = "all"
 
         if "analysis" not in st.session_state:
             st.info('Dodajte najmanje dva lijeka i kliknite "Provjeri kombinaciju".')
@@ -353,4 +297,4 @@ if __name__ == "__main__":
                 f"Prikazan je rezultat za: {', '.join(checked)}. "
                 "Kliknite „Provjeri kombinaciju” za novu listu."
             )
-        _render_result(checked, result, catalog)
+        _render_result(result)
