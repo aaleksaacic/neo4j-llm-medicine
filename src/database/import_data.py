@@ -9,8 +9,9 @@ from pathlib import Path
 from src.database.db import Neo4jDatabase
 
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 BATCH_SIZE = 100
+SEVERITIES = {"kontraindikovano", "ozbiljno", "oprez"}
 LOGGER = logging.getLogger("DB_IMPORT")
 
 
@@ -41,7 +42,7 @@ def _read_csv(filename: str, required_columns: set[str]) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"CSV file not found: {path}")
 
-    df = pd.read_csv(path, dtype=str, encoding="utf-8-sig")
+    df = pd.read_csv(path, dtype=str, encoding="utf-8-sig", keep_default_na=False)
     df.columns = [_clean(col) for col in df.columns]
     missing = required_columns - set(df.columns)
 
@@ -130,7 +131,7 @@ def _import_medicines(db: Neo4jDatabase, substances: set[str]):
         elif not structure:
             _skip(filename, i, f"{name} has no substances")
         elif unknown:
-            _skip(filename, i, f"unknown substances")
+            _skip(filename, i, f"{name} unknown substances {unknown}")
         else:
             seen.add(name)
             records.append({
